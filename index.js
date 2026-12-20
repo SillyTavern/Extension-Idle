@@ -1,4 +1,5 @@
 import {
+    extension_prompt_types,
     saveSettingsDebounced,
     substituteParams,
 } from '../../../../script.js';
@@ -8,6 +9,7 @@ import { extension_settings, getContext, renderExtensionTemplateAsync } from '..
 import { registerSlashCommand } from '../../../slash-commands.js';
 
 const extensionName = 'third-party/Extension-Idle';
+const GROUP_PROMPT_KEY = 'idle_group_prompt';
 
 let idleTimer = null;
 let repeatCount = 0;
@@ -84,7 +86,7 @@ function resetIdleTimer() {
     console.debug('Resetting idle timer');
     if (idleTimer) clearTimeout(idleTimer);
     let context = getContext();
-    if (!context.characterId && !context.groupID) return;
+    if (!context.characterId && !context.groupId) return;
     if (!extension_settings.idle.enabled) return;
     if (extension_settings.idle.randomTime) {
         // ensure these are ints
@@ -124,6 +126,31 @@ async function sendIdlePrompt() {
 
 
 /**
+ * Request a reply to a prompt that is not shown in the chat.
+ * @param {string} sendAs - The type of message to send. "user", "char", "sys", or "raw".
+ * @param {string} prompt - The prompt text to send to the AI.
+ */
+async function requestReply(sendAs, prompt) {
+    const context = getContext();
+
+    if (!context.groupId) {
+        await promptQuietForLoudResponse(sendAs, prompt);
+        return;
+    }
+
+    // promptQuietForLoudResponse() needs a selected character. In a group, the group decides who replies.
+    const prefix = { user: `${context.name1}: `, sys: 'System: ' }[sendAs] ?? '';
+    try {
+        if (prompt) {
+            context.setExtensionPrompt(GROUP_PROMPT_KEY, substituteParams(prefix + prompt), extension_prompt_types.IN_CHAT, 0);
+        }
+        await context.generate('normal');
+    } finally {
+        context.setExtensionPrompt(GROUP_PROMPT_KEY, '', extension_prompt_types.NONE, 0);
+    }
+}
+
+/**
  * Add our prompt to the chat and then send the chat to the backend.
  * @param {string} sendAs - The type of message to send. "user", "char", or "sys".
  * @param {string} prompt - The prompt text to send to the AI.
@@ -140,10 +167,10 @@ function sendLoud(sendAs, prompt) {
         $('#send_but').trigger('click');
     } else if (sendAs === 'char') {
         sendMessageAs('', `${getContext().name2}\n${prompt}`);
-        promptQuietForLoudResponse(sendAs, '');
+        requestReply(sendAs, '');
     } else if (sendAs === 'sys') {
         sendNarratorMessage('', prompt);
-        promptQuietForLoudResponse(sendAs, '');
+        requestReply(sendAs, '');
     }
     else {
         console.error(`Unknown sendAs value: ${sendAs}`);
@@ -177,7 +204,7 @@ function sendPrompt(prompt) {
             sendLoud(extension_settings.idle.sendAs, prompt);
         }
         else {
-            promptQuietForLoudResponse(extension_settings.idle.sendAs, prompt);
+            requestReply(extension_settings.idle.sendAs, prompt);
         }
     }
 }
